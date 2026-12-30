@@ -13,8 +13,10 @@ import {
 } from "lucide-react";
 import { RealProduct } from "@/data/realWork";
 import { EASE_APPLE, SPRING_APPLE } from "@/components/AppleMotion";
+import { trackEvent } from "@/lib/analytics";
 
 interface KeynoteMediaCanvasProps {
+  companyName: string;
   product: RealProduct;
   onLightboxChange?: (open: boolean) => void;
 }
@@ -25,6 +27,7 @@ interface KeynoteMediaCanvasProps {
  * directly on the matching light or obsidian slide canvas with effortless calm.
  */
 export function KeynoteMediaCanvas({
+  companyName,
   product,
   onLightboxChange,
 }: KeynoteMediaCanvasProps) {
@@ -44,33 +47,70 @@ export function KeynoteMediaCanvas({
     setDirection(0);
   }, [product.id]);
 
-  const setLightbox = useCallback(
-    (open: boolean) => {
-      setLightboxOpen(open);
-      onLightboxChange?.(open);
-    },
-    [onLightboxChange]
-  );
-
   const slides = product.slides ?? [];
   const totalSlides = slides.length;
 
+  const setLightbox = useCallback(
+    (open: boolean) => {
+      if (open) {
+        const mediaType = product.video
+          ? "video"
+          : product.image
+          ? "image"
+          : "slide_deck";
+        const src = product.video ?? product.image ?? slides[slideIdx] ?? "";
+        trackEvent("work_image_opened", {
+          title: product.title,
+          company: companyName,
+          media_type: mediaType,
+          slide_number: totalSlides > 0 ? slideIdx + 1 : 1,
+          total_slides: totalSlides || 1,
+          src,
+        });
+      }
+      setLightboxOpen(open);
+      onLightboxChange?.(open);
+    },
+    [companyName, onLightboxChange, product.image, product.title, product.video, slideIdx, slides, totalSlides]
+  );
+
   const step = useCallback(
-    (delta: number) => {
+    (delta: number, method: "arrow" | "swipe" | "keyboard" = "arrow") => {
       if (totalSlides <= 1) return;
       setDirection(delta);
-      setSlideIdx((curr) => (curr + delta + totalSlides) % totalSlides);
+      setSlideIdx((curr) => {
+        const next = (curr + delta + totalSlides) % totalSlides;
+        trackEvent("media_slide_changed", {
+          title: product.title,
+          company: companyName,
+          from_slide: curr + 1,
+          to_slide: next + 1,
+          total_slides: totalSlides,
+          method,
+          in_lightbox: lightboxOpen,
+        });
+        return next;
+      });
     },
-    [totalSlides]
+    [companyName, lightboxOpen, product.title, totalSlides]
   );
 
   const goTo = useCallback(
     (target: number) => {
       if (target === slideIdx) return;
       setDirection(target > slideIdx ? 1 : -1);
+      trackEvent("media_slide_changed", {
+        title: product.title,
+        company: companyName,
+        from_slide: slideIdx + 1,
+        to_slide: target + 1,
+        total_slides: totalSlides,
+        method: "thumbnail",
+        in_lightbox: false,
+      });
       setSlideIdx(target);
     },
-    [slideIdx]
+    [companyName, product.title, slideIdx, totalSlides]
   );
 
   useEffect(() => {
@@ -82,11 +122,11 @@ export function KeynoteMediaCanvas({
       }
       if (e.key === "ArrowRight" && totalSlides > 1) {
         e.stopPropagation();
-        step(1);
+        step(1, "keyboard");
       }
       if (e.key === "ArrowLeft" && totalSlides > 1) {
         e.stopPropagation();
-        step(-1);
+        step(-1, "keyboard");
       }
     };
     window.addEventListener("keydown", onKey, true);
@@ -97,8 +137,8 @@ export function KeynoteMediaCanvas({
     _: MouseEvent | TouchEvent | PointerEvent,
     info: PanInfo
   ) => {
-    if (info.offset.x < -50 || info.velocity.x < -450) step(1);
-    else if (info.offset.x > 50 || info.velocity.x > 450) step(-1);
+    if (info.offset.x < -50 || info.velocity.x < -450) step(1, "swipe");
+    else if (info.offset.x > 50 || info.velocity.x > 450) step(-1, "swipe");
   };
 
   const toggleVideo = (e: React.MouseEvent) => {
@@ -108,9 +148,19 @@ export function KeynoteMediaCanvas({
     if (el.paused) {
       el.play();
       setVideoPlaying(true);
+      trackEvent("video_toggled", {
+        title: product.title,
+        company: companyName,
+        action: "play",
+      });
     } else {
       el.pause();
       setVideoPlaying(false);
+      trackEvent("video_toggled", {
+        title: product.title,
+        company: companyName,
+        action: "pause",
+      });
     }
   };
 

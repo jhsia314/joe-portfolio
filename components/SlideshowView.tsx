@@ -27,6 +27,7 @@ import {
   SPRING_APPLE,
 } from "@/components/AppleMotion";
 import { KeynoteMediaCanvas } from "@/components/KeynoteMediaCanvas";
+import { SlideNavMethod, trackEvent, trackSlideView } from "@/lib/analytics";
 
 interface DeckSlide {
   id: string;
@@ -128,7 +129,10 @@ export function SlideshowView() {
   const [toneOverride, setToneOverride] = useState<SlideTone | null>(null);
   const wheelLockRef = useRef(0);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
-  const hashSyncedRef = useRef(false);
+  const [hydrated, setHydrated] = useState(false);
+  const lastNavMethodRef = useRef<SlideNavMethod>("initial");
+  const slideEnteredAtRef = useRef<number>(Date.now());
+  const prevSlideIdxRef = useRef<number | null>(null);
 
   const total = SLIDES.length;
   const current = SLIDES[index];
@@ -150,12 +154,13 @@ export function SlideshowView() {
     if (initial !== 0) {
       setIndex(initial);
     }
-    hashSyncedRef.current = true;
+    setHydrated(true);
 
     const onHashChange = () => {
       const target = resolveSlideIndexFromHash(window.location.hash);
       setIndex((curr) => {
         if (target === curr) return curr;
+        lastNavMethodRef.current = "browser_history";
         setDirection(target > curr ? 1 : -1);
         return target;
       });
@@ -169,23 +174,76 @@ export function SlideshowView() {
     };
   }, []);
 
-  /* Push clean shareable URL hash when navigating slides */
+  /* Push clean shareable URL hash and capture per-slide pageview + duration in PostHog */
   useEffect(() => {
-    if (!hashSyncedRef.current) return;
-    const slug = SLIDES[index].slug;
-    const desiredHash = index === 0 ? "" : `#${slug}`;
+    if (!hydrated) return;
+    const slide = SLIDES[index];
+    const desiredHash = index === 0 ? "" : `#${slide.slug}`;
     if (window.location.hash !== desiredHash) {
       const nextUrl = desiredHash
         ? `${window.location.pathname}${window.location.search}${desiredHash}`
         : `${window.location.pathname}${window.location.search}`;
       window.history.pushState(null, "", nextUrl);
     }
-  }, [index]);
+
+    const now = Date.now();
+    if (prevSlideIdxRef.current !== null && prevSlideIdxRef.current !== index) {
+      const prevSlide = SLIDES[prevSlideIdxRef.current];
+      const durationSeconds = Math.max(
+        1,
+        Math.round((now - slideEnteredAtRef.current) / 1000)
+      );
+      trackEvent("slide_time_spent", {
+        slide_id: prevSlide.id,
+        slide_slug: prevSlide.slug,
+        slide_label: prevSlide.label,
+        slide_number: prevSlideIdxRef.current + 1,
+        duration_seconds: durationSeconds,
+      });
+    }
+
+    slideEnteredAtRef.current = now;
+    prevSlideIdxRef.current = index;
+
+    trackSlideView({
+      slideId: slide.id,
+      slideSlug: slide.slug,
+      slideLabel: slide.label,
+      slideIndex: index,
+      totalSlides: total,
+      method: lastNavMethodRef.current,
+    });
+  }, [hydrated, index, total]);
+
+  /* Capture final slide time spent when visitor leaves or hides the tab */
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "hidden") return;
+      const activeIdx = prevSlideIdxRef.current ?? 0;
+      const active = SLIDES[activeIdx];
+      const durationSeconds = Math.max(
+        1,
+        Math.round((Date.now() - slideEnteredAtRef.current) / 1000)
+      );
+      trackEvent("slide_time_spent", {
+        slide_id: active.id,
+        slide_slug: active.slug,
+        slide_label: active.label,
+        slide_number: activeIdx + 1,
+        duration_seconds: durationSeconds,
+        on_page_hide: true,
+      });
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () =>
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, []);
 
   const goTo = useCallback(
-    (target: number) => {
+    (target: number, method: SlideNavMethod = "cta") => {
       const clamped = Math.max(0, Math.min(total - 1, target));
       if (clamped === index) return;
+      lastNavMethodRef.current = method;
       setDirection(clamped > index ? 1 : -1);
       setIndex(clamped);
     },
@@ -193,8 +251,8 @@ export function SlideshowView() {
   );
 
   const step = useCallback(
-    (delta: number) => {
-      goTo(index + delta);
+    (delta: number, method: SlideNavMethod = "cta") => {
+      goTo(index + delta, method);
     },
     [goTo, index]
   );
@@ -202,9 +260,21 @@ export function SlideshowView() {
   const jumpToCompany = useCallback(
     (companyId: string) => {
       const target = SLIDES.findIndex((s) => s.id === companyId);
-      if (target !== -1) goTo(target);
+      if (target !== -1) goTo(target, "timeline_jump");
     },
     [goTo]
+  );
+
+  const toggleOverview = useCallback(
+    (nextOpen: boolean, method: "button" | "keyboard") => {
+      setOverviewOpen(nextOpen);
+      trackEvent("overview_toggled", {
+        open: nextOpen,
+        method,
+        from_slide: SLIDES[index].slug,
+      });
+    },
+    [index]
   );
 
   /* Keyboard presenter controls: ← → / Space / G / Esc */
@@ -214,12 +284,12 @@ export function SlideshowView() {
 
       if (e.key === "g" || e.key === "G") {
         e.preventDefault();
-        setOverviewOpen((v) => !v);
+        toggleOverview(!overviewOpen, "keyboard");
         return;
       }
 
       if (e.key === "Escape") {
-        if (overviewOpen) setOverviewOpen(false);
+        if (overviewOpen) toggleOverview(false, "keyboard");
         return;
       }
 
@@ -227,16 +297,16 @@ export function SlideshowView() {
 
       if (e.key === "ArrowRight" || e.key === "PageDown" || e.key === " ") {
         e.preventDefault();
-        step(1);
+        step(1, "keyboard");
       } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
         e.preventDefault();
-        step(-1);
+        step(-1, "keyboard");
       }
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [lightboxActive, overviewOpen, step]);
+  }, [lightboxActive, overviewOpen, step, toggleOverview]);
 
   /* Smooth debounced trackpad/wheel slide advance on desktop only */
   const handleWheel = useCallback(
@@ -254,8 +324,8 @@ export function SlideshowView() {
       if (now - wheelLockRef.current < 720) return;
       wheelLockRef.current = now;
 
-      if (delta > 0) step(1);
-      else step(-1);
+      if (delta > 0) step(1, "wheel");
+      else step(-1, "wheel");
     },
     [lightboxActive, overviewOpen, step]
   );
@@ -283,8 +353,8 @@ export function SlideshowView() {
       touchStartRef.current = null;
 
       if (Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-        if (dx < 0) step(1);
-        else step(-1);
+        if (dx < 0) step(1, "swipe");
+        else step(-1, "swipe");
       }
     },
     [lightboxActive, overviewOpen, step]
@@ -304,7 +374,7 @@ export function SlideshowView() {
         <div className="flex items-center gap-5 sm:gap-6">
           <button
             type="button"
-            onClick={() => goTo(0)}
+            onClick={() => goTo(0, "logo")}
             className="text-[13px] font-semibold tracking-tight text-[var(--ink)] opacity-90 hover:opacity-100 transition-opacity cursor-pointer"
           >
             {SITE_PROFILE.name}
@@ -318,6 +388,14 @@ export function SlideshowView() {
               href={SITE_PROFILE.linkedin}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() =>
+                trackEvent("contact_link_clicked", {
+                  label: "LinkedIn",
+                  href: SITE_PROFILE.linkedin,
+                  location: "header",
+                  slide_slug: current.slug,
+                })
+              }
               className="inline-flex items-center gap-1 hover:text-[var(--ink)] transition-colors"
             >
               <span>LinkedIn</span>
@@ -325,6 +403,14 @@ export function SlideshowView() {
             </a>
             <a
               href={SITE_PROFILE.email}
+              onClick={() =>
+                trackEvent("contact_link_clicked", {
+                  label: "Email",
+                  href: SITE_PROFILE.email,
+                  location: "header",
+                  slide_slug: current.slug,
+                })
+              }
               className="inline-flex items-center gap-1 hover:text-[var(--ink)] transition-colors"
             >
               <span>Email</span>
@@ -339,7 +425,7 @@ export function SlideshowView() {
           </span>
           <button
             type="button"
-            onClick={() => setOverviewOpen(true)}
+            onClick={() => toggleOverview(true, "button")}
             aria-label="Open slide overview"
             title="Slide overview (G)"
             className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] transition-colors cursor-pointer"
@@ -356,7 +442,7 @@ export function SlideshowView() {
         {index > 0 && (
           <button
             type="button"
-            onClick={() => step(-1)}
+            onClick={() => step(-1, "edge_arrow")}
             aria-label="Previous slide"
             className="hidden lg:flex fixed left-4 top-1/2 -translate-y-1/2 z-20 h-12 w-12 rounded-full items-center justify-center text-[var(--ink-muted)] opacity-25 hover:opacity-100 hover:bg-[var(--ink)]/5 hover:text-[var(--ink)] transition-all duration-300 cursor-pointer"
           >
@@ -366,7 +452,7 @@ export function SlideshowView() {
         {index < total - 1 && (
           <button
             type="button"
-            onClick={() => step(1)}
+            onClick={() => step(1, "edge_arrow")}
             aria-label="Next slide"
             className="hidden lg:flex fixed right-4 top-1/2 -translate-y-1/2 z-20 h-12 w-12 rounded-full items-center justify-center text-[var(--ink-muted)] opacity-25 hover:opacity-100 hover:bg-[var(--ink)]/5 hover:text-[var(--ink)] transition-all duration-300 cursor-pointer"
           >
@@ -402,7 +488,7 @@ export function SlideshowView() {
               />
             )}
             {current.kind === "close" && (
-              <Slide09Close onReplay={() => goTo(0)} />
+              <Slide09Close onReplay={() => goTo(0, "replay")} />
             )}
           </motion.div>
         </AnimatePresence>
@@ -417,7 +503,7 @@ export function SlideshowView() {
               <button
                 key={s.id}
                 type="button"
-                onClick={() => goTo(idx)}
+                onClick={() => goTo(idx, "bottom_strip")}
                 className={`text-[11px] whitespace-nowrap transition-all duration-300 cursor-pointer ${active
                   ? "text-[var(--ink)] font-semibold"
                   : "text-[var(--ink-muted)] opacity-55 hover:opacity-100"
@@ -433,7 +519,7 @@ export function SlideshowView() {
         <div className="flex lg:hidden items-center gap-1 shrink-0 ml-3">
           <button
             type="button"
-            onClick={() => step(-1)}
+            onClick={() => step(-1, "mobile_arrow")}
             disabled={index === 0}
             aria-label="Previous slide"
             className="h-7 w-7 flex items-center justify-center text-[var(--ink)] disabled:opacity-25"
@@ -442,7 +528,7 @@ export function SlideshowView() {
           </button>
           <button
             type="button"
-            onClick={() => step(1)}
+            onClick={() => step(1, "mobile_arrow")}
             disabled={index === total - 1}
             aria-label="Next slide"
             className="h-7 w-7 flex items-center justify-center text-[var(--ink)] disabled:opacity-25"
@@ -487,7 +573,7 @@ export function SlideshowView() {
               </div>
               <button
                 type="button"
-                onClick={() => setOverviewOpen(false)}
+                onClick={() => toggleOverview(false, "button")}
                 aria-label="Close overview"
                 className="h-9 w-9 rounded-full border border-[var(--line-strong)] flex items-center justify-center hover:bg-[var(--ink)] hover:text-[var(--bg)] transition-colors cursor-pointer"
               >
@@ -505,7 +591,7 @@ export function SlideshowView() {
                       key={s.id}
                       type="button"
                       onClick={() => {
-                        goTo(idx);
+                        goTo(idx, "overview");
                         setOverviewOpen(false);
                       }}
                       className={`group flex flex-col text-left rounded-2xl border overflow-hidden transition-all cursor-pointer ${isCurrent
@@ -597,6 +683,14 @@ function Slide01Title({ onNext }: { onNext: () => void }) {
               href={SITE_PROFILE.currentCompanyUrl}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() =>
+                trackEvent("contact_link_clicked", {
+                  label: SITE_PROFILE.currentCompany,
+                  href: SITE_PROFILE.currentCompanyUrl,
+                  location: "slide_01",
+                  slide_slug: "intro",
+                })
+              }
               className="text-[var(--ink)] font-medium underline decoration-[var(--line-strong)] underline-offset-4 hover:decoration-[var(--ink)] transition-colors"
             >
               {SITE_PROFILE.currentCompany}
@@ -721,11 +815,27 @@ function Slide02Arc({
                     delay: 0.45 + idx * 0.08,
                     ease: EASE_APPLE,
                   }}
-                  onMouseEnter={() => setFocusedIdx(idx)}
+                  onMouseEnter={() => {
+                    if (focusedIdx !== idx) {
+                      setFocusedIdx(idx);
+                      trackEvent("timeline_chapter_interacted", {
+                        company: chapter.name,
+                        action: "inspect",
+                      });
+                    }
+                  }}
                   onFocus={() => setFocusedIdx(idx)}
-                  onClick={() =>
-                    hasWork ? onJumpToCompany(chapter.id) : setFocusedIdx(idx)
-                  }
+                  onClick={() => {
+                    if (hasWork) {
+                      trackEvent("timeline_chapter_interacted", {
+                        company: chapter.name,
+                        action: "jump_to_work",
+                      });
+                      onJumpToCompany(chapter.id);
+                    } else {
+                      setFocusedIdx(idx);
+                    }
+                  }}
                   className="group text-left focus:outline-none cursor-pointer"
                 >
                   <div className="hidden md:flex items-center h-5 mb-4">
@@ -794,7 +904,13 @@ function Slide02Arc({
           {focused.products.length > 0 && (
             <button
               type="button"
-              onClick={() => onJumpToCompany(focused.id)}
+              onClick={() => {
+                trackEvent("timeline_chapter_interacted", {
+                  company: focused.name,
+                  action: "jump_to_work",
+                });
+                onJumpToCompany(focused.id);
+              }}
               className="shrink-0 sm:mt-0.5 inline-flex items-center gap-1.5 text-xs font-mono-meta text-[var(--ink)] hover:text-[var(--accent)] transition-colors cursor-pointer"
             >
               <span>Jump to work</span>
@@ -832,6 +948,14 @@ function Slide03Pillars({ onNext }: { onNext: () => void }) {
             href={SITE_PROFILE.currentCompanyUrl}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={() =>
+              trackEvent("contact_link_clicked", {
+                label: SITE_PROFILE.currentCompany,
+                href: SITE_PROFILE.currentCompanyUrl,
+                location: "slide_03",
+                slide_slug: "lead",
+              })
+            }
             className="font-semibold text-[var(--accent)] hover:underline underline-offset-4"
           >
             {SITE_PROFILE.slide03LeadAccent}
@@ -922,17 +1046,36 @@ function CompanyWorkSlide({
       if (document.querySelector('[role="dialog"]')) return;
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        setProductIndex((curr) => (curr + 1) % company.products.length);
+        setProductIndex((curr) => {
+          const next = (curr + 1) % company.products.length;
+          trackEvent("product_tab_switched", {
+            company: company.name,
+            tab: company.products[next].title,
+            product_id: company.products[next].id,
+            index: next,
+            method: "keyboard",
+          });
+          return next;
+        });
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
-        setProductIndex(
-          (curr) => (curr - 1 + company.products.length) % company.products.length
-        );
+        setProductIndex((curr) => {
+          const next =
+            (curr - 1 + company.products.length) % company.products.length;
+          trackEvent("product_tab_switched", {
+            company: company.name,
+            tab: company.products[next].title,
+            product_id: company.products[next].id,
+            index: next,
+            method: "keyboard",
+          });
+          return next;
+        });
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [company.products.length]);
+  }, [company.name, company.products]);
 
   /* Morph entire slide polarity when switching project tones */
   useEffect(() => {
@@ -973,7 +1116,18 @@ function CompanyWorkSlide({
                     type="button"
                     role="tab"
                     aria-selected={active}
-                    onClick={() => setProductIndex(idx)}
+                    onClick={() => {
+                      if (idx !== productIndex) {
+                        setProductIndex(idx);
+                        trackEvent("product_tab_switched", {
+                          company: company.name,
+                          tab: prod.title,
+                          product_id: prod.id,
+                          index: idx,
+                          method: "click",
+                        });
+                      }
+                    }}
                     className={`relative px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${active
                       ? "text-[var(--ink)]"
                       : "text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--ink)]/[0.04]"
@@ -1055,6 +1209,7 @@ function CompanyWorkSlide({
             className="h-full w-full min-h-0"
           >
             <KeynoteMediaCanvas
+              companyName={company.name}
               product={activeProduct}
               onLightboxChange={onLightboxChange}
             />
@@ -1088,6 +1243,14 @@ function Slide09Close({ onReplay }: { onReplay: () => void }) {
         <div className="mt-10 flex flex-wrap items-center justify-center gap-8 text-base font-medium">
           <a
             href={SITE_PROFILE.email}
+            onClick={() =>
+              trackEvent("contact_link_clicked", {
+                label: "Email",
+                href: SITE_PROFILE.email,
+                location: "closing_slide",
+                slide_slug: "contact",
+              })
+            }
             className="inline-flex items-center gap-1.5 text-[var(--ink)] border-b border-[var(--ink)] pb-0.5 hover:text-[var(--accent)] hover:border-[var(--accent)] transition-colors"
           >
             <span>{SITE_PROFILE.emailText}</span>
@@ -1097,6 +1260,14 @@ function Slide09Close({ onReplay }: { onReplay: () => void }) {
             href={SITE_PROFILE.linkedin}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={() =>
+              trackEvent("contact_link_clicked", {
+                label: "LinkedIn",
+                href: SITE_PROFILE.linkedin,
+                location: "closing_slide",
+                slide_slug: "contact",
+              })
+            }
             className="inline-flex items-center gap-1.5 text-[var(--ink-secondary)] border-b border-[var(--line-strong)] pb-0.5 hover:text-[var(--ink)] hover:border-[var(--ink)] transition-colors"
           >
             <span>LinkedIn</span>
