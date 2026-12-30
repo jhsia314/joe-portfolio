@@ -4,11 +4,13 @@ import { AUTH_COOKIE_NAME, verifyToken } from "@/lib/auth";
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
-  // Public routes: login page and its server action endpoint, plus the
-  // robots/sitemap files so search engines can still see the site exists
-  // (without indexing anything behind the gate).
+  // Public routes: login page and its server action endpoint, PostHog ingest
+  // proxy so analytics scripts load cleanly on /login, plus robots/sitemap
+  // files so search engines can still see the site exists (without indexing
+  // anything behind the gate).
   if (
     pathname.startsWith("/login") ||
+    pathname.startsWith("/ingest") ||
     pathname === "/robots.txt" ||
     pathname === "/sitemap.xml"
   ) {
