@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import localFont from "next/font/local";
 import { Geist_Mono } from "next/font/google";
 import "./globals.css";
-import { Analytics } from '@vercel/analytics/next';
-import Providers from './providers'
+import { Analytics } from "@vercel/analytics/next";
+import Providers from "./providers";
 
 const satoshi = localFont({
   src: [
@@ -22,10 +22,30 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const siteUrl = "https://www.joehsia.com";
+
 export const metadata: Metadata = {
-  title: "Joe Hsia, Design Leader",
+  metadataBase: new URL(siteUrl),
+  title: "Joe Hsia · Design Leadership (AI, Consumer & Enterprise)",
   description:
-    "22 years building products and design organizations at Google, Meta, Yahoo, and enterprise SaaS. Currently Sr. Director, Product Design (AI) at HackerOne, leading design for AI-powered security experiences.",
+    "22 years building products and design organizations across Google, Meta, Verily, Safe Security, Yahoo, and HackerOne. Currently Sr. Director, Product Design (AI) at HackerOne.",
+  alternates: {
+    canonical: "/",
+  },
+  openGraph: {
+    type: "website",
+    url: siteUrl,
+    siteName: "Joe Hsia",
+    title: "Joe Hsia · Design Leadership where scale, craft, and AI meet",
+    description:
+      "22 years across Yahoo, Google, Meta, Verily, Safe Security, and HackerOne. Selected AI, enterprise, and consumer product leadership work.",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Joe Hsia · Design Leadership",
+    description:
+      "22 years building products and design organizations at Google, Meta, Verily, Safe Security, Yahoo, and HackerOne.",
+  },
 };
 
 export default function RootLayout({
@@ -36,25 +56,14 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      data-theme="light"
+      data-slide-tone="light"
       suppressHydrationWarning
       className={`${satoshi.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <head>
-        {/* Blocking script: apply saved theme before first paint to avoid flash */}
-        <script dangerouslySetInnerHTML={{ __html: `
-          try {
-            var t = localStorage.getItem('theme');
-            if (t) document.documentElement.setAttribute('data-theme', t);
-          } catch(e) {}
-        `}} />
-      </head>
-     <body className="min-h-full flex flex-col">
-  <Providers>
-    {children}
-  </Providers>
-  <Analytics />
-</body>
+      <body className="min-h-full flex flex-col">
+        <Providers>{children}</Providers>
+        <Analytics />
+      </body>
     </html>
   );
 }

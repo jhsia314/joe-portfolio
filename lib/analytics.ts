@@ -27,7 +27,12 @@ function ensureClientContext() {
     posthog.register({
       client_timezone: timezone,
       client_locale: navigator.language,
-      viewport_category: window.innerWidth < 768 ? "mobile" : window.innerWidth < 1024 ? "tablet" : "desktop",
+      viewport_category:
+        window.innerWidth < 768
+          ? "mobile"
+          : window.innerWidth < 1024
+          ? "tablet"
+          : "desktop",
     });
   } catch {
     // Ignore if PostHog is unavailable
@@ -54,15 +59,19 @@ export function trackSlideView(params: {
   slideIndex: number;
   totalSlides: number;
   method: SlideNavMethod;
+  productId?: string;
 }) {
   if (typeof window === "undefined") return;
   ensureClientContext();
 
-  const slidePath = params.slideIndex === 0 ? "/" : `/#${params.slideSlug}`;
+  const hashPart = params.productId
+    ? `${params.slideSlug}/${params.productId}`
+    : params.slideSlug;
+  const slidePath = params.slideIndex === 0 ? "/" : `/#${hashPart}`;
   const currentUrl =
     params.slideIndex === 0
       ? `${window.location.origin}/`
-      : `${window.location.origin}/#${params.slideSlug}`;
+      : `${window.location.origin}/#${hashPart}`;
 
   const props = {
     slide_id: params.slideId,
@@ -71,6 +80,7 @@ export function trackSlideView(params: {
     slide_number: params.slideIndex + 1,
     total_slides: params.totalSlides,
     navigation_method: params.method,
+    ...(params.productId ? { product_id: params.productId } : {}),
   };
 
   try {

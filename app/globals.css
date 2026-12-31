@@ -1,24 +1,24 @@
 @import "tailwindcss";
 
 :root {
-  /* Login page & shared theme tokens */
+  /* Shared theme tokens (Alabaster light default) */
   --background: #fbfbfd;
   --foreground: #111113;
-  --muted: #515154;
-  --border: rgba(17, 17, 19, 0.1);
+  --muted: #4b4b50;
+  --border: rgba(17, 17, 19, 0.12);
   --hover-bg: #f2f2f5;
 
-  /* Keynote slide tokens (Alabaster light default) */
+  /* Keynote slide tokens (WCAG AA contrast for secondary & muted ink) */
   --bg: #fbfbfd;
   --bg-elevated: #ffffff;
-  --bg-subtle: #f2f2f5;
-  --bg-glass: rgba(251, 251, 253, 0.82);
+  --bg-subtle: #f1f1f4;
+  --bg-glass: rgba(251, 251, 253, 0.86);
   --ink: #111113;
-  --ink-secondary: #515154;
-  --ink-muted: #86868b;
-  --line: rgba(17, 17, 19, 0.1);
-  --line-strong: rgba(17, 17, 19, 0.22);
-  --accent: #0071e3;
+  --ink-secondary: #48484d;
+  --ink-muted: #5e5e65;
+  --line: rgba(17, 17, 19, 0.11);
+  --line-strong: rgba(17, 17, 19, 0.24);
+  --accent: #0066cc;
 }
 
 @theme inline {
@@ -33,16 +33,16 @@
 }
 
 [data-slide-tone="dark"] {
-  --bg: #050608;
+  --bg: #07080a;
   --bg-elevated: #111216;
-  --bg-subtle: #181a20;
-  --bg-glass: rgba(12, 13, 17, 0.84);
+  --bg-subtle: #17191f;
+  --bg-glass: rgba(10, 11, 15, 0.88);
   --ink: #f5f5f7;
-  --ink-secondary: #a7a7ad;
-  --ink-muted: #6e6e75;
-  --line: rgba(245, 245, 247, 0.12);
-  --line-strong: rgba(245, 245, 247, 0.26);
-  --accent: #2997ff;
+  --ink-secondary: #b6b6be;
+  --ink-muted: #91919b;
+  --line: rgba(245, 245, 247, 0.13);
+  --line-strong: rgba(245, 245, 247, 0.28);
+  --accent: #3ea6ff;
 }
 
 html,
@@ -52,8 +52,8 @@ body {
   font-family: var(--font-satoshi), -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif;
   background-color: var(--bg);
   color: var(--ink);
-  transition: background-color 0.55s cubic-bezier(0.22, 1, 0.36, 1),
-    color 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background-color 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.28s cubic-bezier(0.22, 1, 0.36, 1);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -79,47 +79,13 @@ body {
   scrollbar-width: none;
 }
 
-@keyframes arrow-nudge {
-  0%,
-  100% {
-    transform: translateX(0);
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
-  50% {
-    transform: translateX(5px);
-  }
-}
-
-@keyframes arrow-nudge-left {
-  0%,
-  100% {
-    transform: translateX(0);
-  }
-  50% {
-    transform: translateX(-5px);
-  }
-}
-
-@keyframes arrow-nudge-up-right {
-  0%,
-  100% {
-    transform: translate(0, 0);
-  }
-  50% {
-    transform: translate(3px, -3px);
-  }
-}
-
-.animate-arrow-nudge {
-  animation: arrow-nudge 1.8s ease-in-out infinite;
-  will-change: transform;
-}
-
-.animate-arrow-nudge-left {
-  animation: arrow-nudge-left 1.8s ease-in-out infinite;
-  will-change: transform;
-}
-
-.animate-arrow-nudge-up-right {
-  animation: arrow-nudge-up-right 2s ease-in-out infinite;
-  will-change: transform;
 }
